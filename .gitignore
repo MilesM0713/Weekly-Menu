@@ -1,0 +1,10 @@
+node_modules/
+dist/
+test-results/
+playwright-report/
+*.log
+weekly-menu-backup*.json
+backups/
+.env*
+.local/
+

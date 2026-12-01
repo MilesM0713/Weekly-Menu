@@ -1,0 +1,160 @@
+import { useState, useEffect } from "react";
+import {
+  Database,
+  Download,
+  Upload,
+  Palette,
+  HardDrive,
+  Trash2,
+} from "lucide-react";
+import {
+  clearAll,
+  exportData,
+  parseBackup,
+  restore,
+  themeId,
+} from "../lib/backup";
+import { db } from "../db";
+import { day } from "../lib/date";
+import type { Setting } from "../types";
+import type { Common } from "../components/ui";
+export function Settings({ data, run }: Common) {
+  const [usage, setUsage] = useState("计算中…");
+  useEffect(() => {
+    navigator.storage
+      ?.estimate()
+      .then((v) => setUsage(((v.usage ?? 0) / 1048576).toFixed(2) + " MB"))
+      .catch(() => setUsage("浏览器未提供估算"));
+  }, [data]);
+  return (
+    <>
+      <div className="section-title">
+        <div>
+          <h1>系统设置</h1>
+          <p>管理浏览器中的菜谱数据和显示偏好。</p>
+        </div>
+      </div>
+      <section className="panel settings">
+        <h2>
+          <HardDrive />
+          本地存储
+        </h2>
+        <p>
+          数据和照片仅保存在当前浏览器。清除网站数据可能导致数据丢失，不同设备不会自动同步。
+        </p>
+        <div className="list-line">
+          <span>当前站点估计占用</span>
+          <strong>{usage}</strong>
+        </div>
+        <p>
+          {data.recipes.filter((r) => !r.deleted).length} 道菜谱 ·{" "}
+          {data.plans.length} 个餐次 · {data.records.length} 条制作记录
+        </p>
+      </section>
+      <section className="panel settings">
+        <h2>
+          <Database />
+          数据备份与恢复
+        </h2>
+        <p>JSON 备份包含全部菜谱、照片、饮食计划、制作记录和设置。</p>
+        <div className="actions">
+          <button
+            onClick={() =>
+              run(async () => {
+                const blob = new Blob([JSON.stringify(await exportData())], {
+                  type: "application/json",
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "weekly-menu-backup-" + day() + ".json";
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 30000);
+              }, "备份文件已生成")
+            }
+          >
+            <Download />
+            导出全部数据
+          </button>
+          <label className="btn file">
+            <Upload />
+            导入备份
+            <input
+              type="file"
+              accept=".json,application/json"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (!f) return;
+                await run(async () => {
+                  const rows = parseBackup(await f.text());
+                  for (const recipe of rows.recipes) {
+                    if (!recipe.photo) continue;
+                    const url = URL.createObjectURL(recipe.photo);
+                    try {
+                      const image = new Image();
+                      image.src = url;
+                      await image.decode();
+                    } catch {
+                      throw Error("备份中存在无法读取的照片，原有数据已保留");
+                    } finally {
+                      URL.revokeObjectURL(url);
+                    }
+                  }
+                  if (!confirm("确认恢复备份？将替换当前浏览器内的全部数据。"))
+                    throw Error("已取消恢复");
+                  await restore(rows);
+                }, "备份已完整恢复");
+              }}
+            />
+          </label>
+        </div>
+      </section>
+      <section className="panel settings">
+        <h2>
+          <Palette />
+          外观设置
+        </h2>
+        <label>
+          主题
+          <select
+            value={data.settings[0]?.value ?? "跟随系统"}
+            onChange={(e) =>
+              run(
+                () =>
+                  db.settings.put({
+                    id: themeId,
+                    value: e.target.value as Setting["value"],
+                  }),
+                "主题已更新",
+              )
+            }
+          >
+            {["浅色", "深色", "跟随系统"].map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+        </label>
+      </section>
+      <section className="panel settings">
+        <h2>数据清理</h2>
+        <p>清空后只能通过已导出的备份恢复。</p>
+        <button
+          className="danger"
+          onClick={() => {
+            if (
+              confirm(
+                "确认清空全部菜谱、照片、餐单和制作记录？此操作无法撤销。",
+              )
+            )
+              void run(clearAll, "数据已清空");
+          }}
+        >
+          <Trash2 />
+          清空全部数据
+        </button>
+      </section>
+      <p className="muted">一周菜谱 · Weekly Menu　版本 1.0.0</p>
+    </>
+  );
+}
