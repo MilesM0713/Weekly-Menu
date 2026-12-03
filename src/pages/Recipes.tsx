@@ -1,3 +1,4 @@
+import { RecipeLinks } from "../pantry/Cooking";
 import { useState } from "react";
 import {
   Plus,
@@ -446,6 +447,7 @@ export function Recipes({ data, run }: Common) {
               {!v.length && "暂无"}
             </section>
           ))}
+          <RecipeLinks data={data} run={run} recipe={r} />
           <h3>制作步骤</h3>
           <ol>
             {r.steps.map((s, i) => (

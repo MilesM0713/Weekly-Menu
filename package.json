@@ -1,6 +1,6 @@
 {
   "name": "weekly-menu",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "postbuild": "node scripts/pwa.mjs",
-    "test:cloud": "playwright test --config playwright.cloud.config.ts"
+    "test:cloud": "playwright test --config playwright.cloud.config.ts",
+    "test:pantry-sync": "playwright test --config playwright.pantry.config.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",

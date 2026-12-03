@@ -1,3 +1,5 @@
+import { removeRecord } from "../pantry/ledger";
+import { InventoryStats } from "../pantry/Week";
 import { useState } from "react";
 import {
   Plus,
@@ -140,7 +142,12 @@ export function Records({ data, run }: Common) {
                 onClick={() => {
                   if (confirm("删除这条制作记录？相关计划项将恢复为未完成。"))
                     void run(
-                      () => db.cookingRecords.delete(r.id),
+                      () =>
+                        removeRecord(
+                          r.id,
+                          !data.moves.some((m) => m.cookingId === r.id) ||
+                            confirm("同时撤销关联消耗并恢复原批次库存？"),
+                        ),
                       "记录已删除",
                     );
                 }}
@@ -152,6 +159,7 @@ export function Records({ data, run }: Common) {
         ))}
         {!sorted.length && <p className="muted">暂无制作记录</p>}
       </section>
+      <InventoryStats data={data} />
       {edit && (
         <Dialog
           title={edit === "new" ? "记录制作" : "编辑制作记录"}

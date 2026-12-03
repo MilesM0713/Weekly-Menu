@@ -24,6 +24,8 @@ import { day, local, monday, shift, short, week, weekdays } from "../lib/date";
 import { addItem, changeItem, complete, copyWeek } from "../lib/actions";
 import { Dialog, type Common } from "../components/ui";
 import { matches, RecipeEditor } from "./Recipes";
+import { WeekPantry } from "../pantry/Week";
+import { db } from "../db";
 const icons = [Sunrise, Sun, Moon];
 export function Planner({ data, run }: Common) {
   const today = day(),
@@ -99,6 +101,7 @@ export function Planner({ data, run }: Common) {
           </div>
         ))}
       </div>
+      <WeekPantry data={data} run={run} start={start} />
       <section className="board panel">
         <div className="board-top">
           <div className="board-title">
@@ -271,6 +274,29 @@ export function Planner({ data, run }: Common) {
                       }
                     />
                     {name(x.recipeId)}
+                  </label>
+                  <label>
+                    份数
+                    <input
+                      aria-label="计划制作份数"
+                      style={{ width: "5em" }}
+                      type="number"
+                      min=".01"
+                      step="any"
+                      defaultValue={x.servings ?? 1}
+                      onBlur={(e) => {
+                        const n = Number(e.target.value);
+                        if (n > 0 && n !== (x.servings ?? 1))
+                          void run(
+                            () =>
+                              db.mealPlans.update(selected.id, (p) => {
+                                const item = p.items.find((v) => v.id === x.id);
+                                if (item) item.servings = n;
+                              }),
+                            "份数已保存",
+                          );
+                      }}
+                    />
                   </label>
                   <div className="actions">
                     {(["up", "down", "replace", "remove"] as const).map(

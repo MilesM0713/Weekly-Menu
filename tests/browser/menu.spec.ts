@@ -51,12 +51,12 @@ test("菜谱、照片、周计划、记录与备份完整流程", async ({ page 
   await page.getByRole("button", { name: "下周", exact: true }).click();
   await expect(page.locator(".filled")).toHaveCount(21);
   await slots.first().click();
-  const firstDish = page.locator(".item-row input").first();
+  const firstDish = page.locator(".item-row input[type=checkbox]").first();
   await firstDish.click();
   await expect(firstDish).toBeChecked();
   await page.getByRole("button", { name: "整餐标记完成" }).click();
   await page.getByRole("button", { name: "整餐标记完成" }).click();
-  await expect(page.locator(".item-row input").last()).toBeChecked();
+  await expect(page.locator(".item-row input[type=checkbox]").last()).toBeChecked();
   await firstDish.click();
   await expect(firstDish).not.toBeChecked();
   await page.getByRole("button", { name: "关闭" }).click();

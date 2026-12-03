@@ -66,6 +66,55 @@ it("PostgreSQL 执行初始化脚本，并验证两个角色的账号和图片�
     expect(
       (await pg.query("delete from storage.objects returning name")).rows,
     ).toHaveLength(1);
+    const previous = (await pg.query("select * from public.menu_state")).rows;
+    const migration = await readFile(
+      "supabase/migrations/1.2.0-pantry.sql",
+      "utf8",
+    );
+    await pg.exec("reset role");
+    await pg.exec(migration);
+    await pg.exec(migration);
+    await pg.exec("set role authenticated");
+    await login(a);
+    expect((await pg.query("select * from public.menu_state")).rows).toEqual(
+      previous,
+    );
+    const foodId = crypto.randomUUID(),
+      foodPath = a + "/foods/" + foodId + "/" + "b".repeat(64) + ".webp";
+    await pg.query("insert into storage.objects values('menu-photos',$1)", [
+      foodPath,
+    ]);
+    const snapshot = {
+      ...body,
+      recipes: [],
+      foods: [{ id: foodId, image: { path: foodPath } }],
+      batches: [],
+      moves: [],
+      shopping: [],
+      labels: [],
+      links: [],
+    };
+    await pg.query("select public.menu_commit_v12(2,$1,$2::jsonb)", [
+      crypto.randomUUID(),
+      JSON.stringify(snapshot),
+    ]);
+    expect(
+      (await pg.query("delete from storage.objects returning name")).rows,
+    ).toHaveLength(0);
+    await expect(
+      commit(3, crypto.randomUUID(), { ...body, recipes: [] }),
+    ).rejects.toThrow("V1.2 client required");
+    expect(
+      (await pg.query("select revision from public.menu_state")).rows[0]
+        .revision,
+    ).toEqual(3);
+    await login(b);
+    expect(
+      (await pg.query("select * from public.menu_state")).rows,
+    ).toHaveLength(0);
+    expect((await pg.query("select * from storage.objects")).rows).toHaveLength(
+      0,
+    );
   } finally {
     await pg.close();
   }

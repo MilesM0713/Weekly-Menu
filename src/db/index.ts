@@ -7,6 +7,7 @@ import {
   type Category,
   type Setting,
 } from "../types";
+import type { Food, Batch, Move, Shop, Link, Label } from "../pantry/model";
 export const defaults = [
   "荤菜",
   "素菜",
@@ -23,12 +24,19 @@ export class MenuDB extends Dexie {
       id: string;
       token?: string;
       version?: number;
+      baseline?: import("../cloud/sync").Manifest;
       last?: string;
       bytes?: number;
       images?: Record<string, string>;
     },
     string
   >;
+  foods!: Table<Food, string>;
+  batches!: Table<Batch, string>;
+  moves!: Table<Move, string>;
+  shopping!: Table<Shop, string>;
+  links!: Table<Link, string>;
+  labels!: Table<Label, string>;
   recipes!: Table<Recipe, string>;
   mealPlans!: Table<Plan, string>;
   cookingRecords!: Table<Cooking, string>;
@@ -55,6 +63,14 @@ export class MenuDB extends Dexie {
           }),
       );
     this.version(3).stores({ sync: "id" });
+    this.version(4).stores({
+      foods: "id",
+      batches: "id,foodId",
+      moves: "id,batchId,cookingId,&undoOf",
+      shopping: "id,&[week+key]",
+      links: "id,recipeId",
+      labels: "id",
+    });
     if (name.startsWith("weekly-menu-cloud-")) {
       this.use({
         stack: "dbcore",
@@ -75,6 +91,12 @@ export class MenuDB extends Dexie {
         this.cookingRecords,
         this.mealPlans,
         this.settings,
+        this.foods,
+        this.batches,
+        this.moves,
+        this.shopping,
+        this.links,
+        this.labels,
       ]) {
         const mark = () => {
           const tx = Dexie.currentTransaction!;

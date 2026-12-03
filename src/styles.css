@@ -875,7 +875,7 @@ fieldset {
   }
   nav {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     gap: 1px;
   }
   nav a {
@@ -1061,4 +1061,81 @@ fieldset {
 }
 .filled[data-status="done"] small::before {
   background: #557b58;
+}
+
+.pantry-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+.pantry-metrics strong,
+.pantry-metrics small,
+.list-line small {
+  display: block;
+}
+.pantry-list {
+  display: grid;
+  gap: 8px;
+}
+.pantry-list .recipe-open {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+.pantry-list .recipe-open > .photo,
+.pantry-list .recipe-open > .placeholder {
+  width: 72px;
+  height: 66px;
+}
+.pantry-week .board-top {
+  padding: 0 0 8px;
+}
+.pantry-week a {
+  text-decoration: underline;
+  color: var(--green);
+}
+.expiry {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #edf2e6;
+  color: #326139;
+}
+.expiry[data-state="已到期"] {
+  background: #f7d9d7;
+  color: #952e22;
+}
+.expiry[data-state="今日到期"] {
+  background: #ffe1d1;
+  color: #a13c14;
+}
+.expiry[data-state="即将到期"] {
+  background: #ffecd1;
+  color: #855108;
+}
+.expiry[data-state="临近到期"] {
+  background: #eeead1;
+  color: #625922;
+}
+.expiry[data-state="日期未知"] {
+  background: #ececeb;
+  color: #575c57;
+}
+.modal .list-line {
+  flex-wrap: wrap;
+}
+.pantry-week .board-top {
+  flex-wrap: wrap;
+}
+@media (max-width: 760px) {
+  .pantry-metrics {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  nav a span {
+    font-size: 11px;
+  }
+  .topbar time {
+    display: none;
+  }
 }

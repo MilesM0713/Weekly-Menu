@@ -11,7 +11,30 @@ import {
   type Setting,
 } from "../types";
 import { day, local } from "./date";
-export type Rows = {
+import { extra, empty, type Pantry } from "../pantry/model";
+import { readPantry } from "../pantry/ledger";
+import { validate } from "../pantry/validate";
+function decodePhoto(r: { photo?: Blob }) {
+  if (r.photo !== undefined) {
+    const match =
+      /^data:(image\/(?:webp|png|jpeg));base64,([A-Za-z0-9+/]+={0,2})$/.exec(
+        String(r.photo),
+      );
+    check(match);
+    const s = atob(match[2]);
+    check(
+      match[1] === "image/webp"
+        ? s.startsWith("RIFF") && s.slice(8, 12) === "WEBP"
+        : match[1] === "image/png"
+          ? s.slice(1, 4) === "PNG"
+          : s.charCodeAt(0) === 255 && s.charCodeAt(1) === 216,
+    );
+    r.photo = new Blob([Uint8Array.from(s, (c) => c.charCodeAt(0))], {
+      type: match[1],
+    });
+  }
+}
+export type Rows = Pantry & {
   recipes: Recipe[];
   mealPlans: Plan[];
   cookingRecords: Cooking[];
@@ -24,6 +47,7 @@ export const tables = [
   "cookingRecords",
   "categories",
   "settings",
+  ...extra,
 ] as const;
 export const themeId = "00000000-0000-4000-8000-000000000001";
 const uuid = (v: unknown) =>
@@ -46,6 +70,7 @@ async function encode(blob: Blob) {
 }
 export async function exportData() {
   const rows = await db.transaction("r", db.tables, async () => ({
+    ...(await readPantry()),
     recipes: await db.recipes.toArray(),
     mealPlans: await db.mealPlans.toArray(),
     cookingRecords: await db.cookingRecords.toArray(),
@@ -54,10 +79,17 @@ export async function exportData() {
   }));
   return {
     app: "weekly-menu",
+    formatVersion: 2,
     databaseVersion: db.verno,
     exportedAt: now(),
     data: {
       ...rows,
+      foods: await Promise.all(
+        rows.foods.map(async (f) => ({
+          ...f,
+          photo: f.photo ? await encode(f.photo) : undefined,
+        })),
+      ),
       recipes: await Promise.all(
         rows.recipes.map(async (r) => ({
           ...r,
@@ -71,11 +103,13 @@ export function parseBackup(text: string): Rows {
   const root = JSON.parse(text);
   check(
     root?.app === "weekly-menu" &&
-      [2, 3].includes(root.databaseVersion) &&
+      [2, 3, 4].includes(root.databaseVersion) &&
+      (root.databaseVersion !== 4 || root.formatVersion === 2) &&
       timestamp(root.exportedAt) &&
       root.data,
   );
   const rows = root.data as Rows;
+  if (root.databaseVersion < 4) for (const t of extra) rows[t] ??= [];
   for (const t of tables) {
     const a = rows[t];
     check(
@@ -115,24 +149,7 @@ export function parseBackup(text: string): Rows {
       check(
         Array.isArray(a) && a.every((v) => v && str(v.name) && str(v.amount)),
       );
-    if (r.photo !== undefined) {
-      const match =
-        /^data:(image\/(?:webp|png|jpeg));base64,([A-Za-z0-9+/]+={0,2})$/.exec(
-          String(r.photo),
-        );
-      check(match);
-      const s = atob(match[2]);
-      check(
-        match[1] === "image/webp"
-          ? s.startsWith("RIFF") && s.slice(8, 12) === "WEBP"
-          : match[1] === "image/png"
-            ? s.slice(1, 4) === "PNG"
-            : s.charCodeAt(0) === 255 && s.charCodeAt(1) === 216,
-      );
-      r.photo = new Blob([Uint8Array.from(s, (c) => c.charCodeAt(0))], {
-        type: match[1],
-      });
-    }
+    decodePhoto(r);
   }
   const slots = new Set<string>(),
     items = new Map<string, string>();
@@ -147,7 +164,14 @@ export function parseBackup(text: string): Rows {
     );
     slots.add(key);
     for (const i of p.items) {
-      check(i && uuid(i.id) && !items.has(i.id) && recipes.has(i.recipeId));
+      check(
+        i &&
+          uuid(i.id) &&
+          !items.has(i.id) &&
+          recipes.has(i.recipeId) &&
+          (i.servings === undefined ||
+            (Number.isFinite(i.servings) && i.servings > 0)),
+      );
       items.set(i.id, i.recipeId);
     }
   }
@@ -175,22 +199,70 @@ export function parseBackup(text: string): Rows {
     rows.settings.every(
       (x) =>
         x.id === themeId &&
+        (x.reminderDays === undefined ||
+          (Number.isInteger(x.reminderDays) &&
+            x.reminderDays >= 0 &&
+            x.reminderDays <= 365)) &&
         ["浅色", "深色", "跟随系统"].includes(x.value) &&
         (!x.quality || ["标准", "节省空间", "高清"].includes(x.quality)),
     ),
   );
+  for (const f of rows.foods) decodePhoto(f);
+  validate(rows, recipes);
   return rows;
 }
-export async function restore(rows: Rows) {
+export async function restore(
+  rows: Rows,
+  mode: "merge" | "replace" = "replace",
+) {
   await db.transaction("rw", db.tables, async () => {
     for (const t of tables) {
-      await db.table(t).clear();
-      await db.table(t).bulkAdd(rows[t]);
+      const records = rows[t];
+      const ids = new Set(records.map((r) => r.id));
+      if (ids.size !== records.length) throw Error("重复的业务 ID");
+      const table = db.table(t),
+        keys = await table.toCollection().primaryKeys();
+      if (mode === "replace")
+        await table.bulkDelete(keys.filter((key) => !ids.has(String(key))));
+      const existing = new Set(keys);
+      const addition =
+        mode === "replace"
+          ? records
+          : records.filter((row) => !existing.has(row.id));
+      if (mode === "merge" && t === "categories") {
+        const names = new Set(
+          (await db.categories.toArray()).map((c) => c.name),
+        );
+        await db.categories.bulkAdd(
+          (addition as Category[]).filter((c) => !names.has(c.name)),
+        );
+      } else await table.bulkPut(addition);
+    }
+    if (mode === "merge") {
+      const all = Object.fromEntries(
+        await Promise.all(
+          tables.map(async (t) => [t, await db.table(t).toArray()]),
+        ),
+      ) as Rows;
+      parseBackup(
+        JSON.stringify({
+          app: "weekly-menu",
+          databaseVersion: 4,
+          formatVersion: 2,
+          exportedAt: now(),
+          data: {
+            ...all,
+            recipes: all.recipes.map(({ photo, ...r }) => r),
+            foods: all.foods.map(({ photo, ...r }) => r),
+          },
+        }),
+      );
     }
   });
 }
 export function clearAll() {
   return restore({
+    ...empty(),
     recipes: [],
     mealPlans: [],
     cookingRecords: [],

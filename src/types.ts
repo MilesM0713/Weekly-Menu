@@ -24,7 +24,7 @@ export interface Plan {
   id: string;
   date: string;
   meal: Meal;
-  items: { id: string; recipeId: string }[];
+  items: { id: string; recipeId: string; servings?: number }[];
 }
 export interface Cooking {
   id: string;
@@ -42,6 +42,7 @@ export interface Category {
   name: string;
 }
 export interface Setting {
+  reminderDays?: number;
   quality?: import("./lib/imageCodec").Quality;
   id: string;
   value: "浅色" | "深色" | "跟随系统";

@@ -49,7 +49,10 @@ export function CloudSettings({ data, run }: Common) {
     [pending, U] = useState(0);
   const cancel = useRef(false),
     quality = data.settings[0]?.quality ?? "标准",
-    photos = data.recipes.filter((r) => r.photo),
+    photos = [
+      ...data.recipes.map((r) => ({ ...r, key: r.id })),
+      ...data.foods.map((r) => ({ ...r, key: "foods/" + r.id })),
+    ].filter((r) => r.photo),
     total = photos.reduce((s, r) => s + r.photo!.size, 0);
   useEffect(() => {
     let active = true;
@@ -58,7 +61,7 @@ export function CloudSettings({ data, run }: Common) {
         const base = await db.sync.get("base");
         let bytes = 0;
         for (const r of photos)
-          if (base?.images?.[r.id] !== (await digest(r.photo!)))
+          if (base?.images?.[r.key] !== (await digest(r.photo!)))
             bytes += r.photo!.size;
         if (active) U(bytes);
       })();
@@ -89,7 +92,7 @@ export function CloudSettings({ data, run }: Common) {
       } catch {
         /* retain unreadable images for reporting */
       }
-      ids.push(r.id);
+      ids.push(r.key);
       saving += Math.max(0, blob.size - target * 1024);
     }
     const result = { ids, saving };
@@ -109,18 +112,20 @@ export function CloudSettings({ data, run }: Common) {
       failed = 0;
     try {
       const { ids } = await examine();
-      for (const id of ids) {
+      for (const key of ids) {
+        const table = db.table(key.startsWith("foods/") ? "foods" : "recipes"),
+          id = key.split("/").at(-1)!;
         if (cancel.current) break;
-        const r = await db.recipes.get(id);
+        const r = await table.get(id);
         if (!r?.photo) continue;
         try {
           const next = await compress(r.photo, quality);
           const bitmap = await createImageBitmap(next);
           bitmap.close();
-          await db.transaction("rw", db.recipes, async () => {
-            const current = await db.recipes.get(id);
+          await db.transaction("rw", table, async () => {
+            const current = await table.get(id);
             if (current?.updated === r.updated)
-              await db.recipes.update(id, {
+              await table.update(id, {
                 photo: next,
                 photoQuality: quality,
                 updated: new Date().toISOString(),

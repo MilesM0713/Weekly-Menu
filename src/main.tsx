@@ -1,3 +1,4 @@
+import { UpdateNotice } from "./components/UpdateNotice";
 import { Component, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -23,9 +24,13 @@ import "./styles.css";
 import { initializeAccount, account } from "./cloud/client";
 import { start } from "./cloud/sync";
 import { SyncBadge } from "./components/CloudSettings";
+import { PantryPage } from "./pantry/PantryPage";
+import { CookingPrompt } from "./pantry/Cooking";
+import { Carrot } from "lucide-react";
 const nav = [
   { id: "plan", title: "每周计划", icon: CalendarDays, page: Planner },
   { id: "recipes", title: "菜谱库", icon: BookOpen, page: Recipes },
+  { id: "pantry", title: "食材库", icon: Carrot, page: PantryPage },
   {
     id: "records",
     title: "制作记录与统计",
@@ -35,7 +40,9 @@ const nav = [
   { id: "settings", title: "系统设置", icon: Cog, page: Settings },
 ];
 function route() {
-  return nav.find((v) => v.id === location.hash.slice(2)) ?? nav[0];
+  return (
+    nav.find((v) => v.id === location.hash.slice(2).split("?")[0]) ?? nav[0]
+  );
 }
 function App() {
   const data = useData(),
@@ -129,6 +136,7 @@ function App() {
             <ChevronRight size={13} />
             <b>{current.title}</b>
             <SyncBadge />
+            <UpdateNotice />
           </div>
           <button className="primary" onClick={() => setEditor(true)}>
             <Plus />
@@ -143,6 +151,7 @@ function App() {
           )}
         </div>
       </main>
+      {data && <CookingPrompt data={data} />}
       {editor && data && (
         <RecipeEditor data={data} run={run} close={() => setEditor(false)} />
       )}{" "}
@@ -191,8 +200,4 @@ initializeAccount()
   .catch(() => {
     document.getElementById("root")!.textContent =
       "无法打开本地账号空间，请刷新后重试。";
-  });
-if (import.meta.env.PROD && "serviceWorker" in navigator)
-  window.addEventListener("load", () => {
-    void navigator.serviceWorker.register("./sw.js").catch(() => {});
   });

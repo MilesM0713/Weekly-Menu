@@ -4,7 +4,11 @@ import { restore, parseBackup, tables, type Rows } from "../lib/backup";
 import { now, uid, type Recipe } from "../types";
 import { compress } from "../lib/image";
 import { upload, download, bucket, inventory, type ImageRef } from "./storage";
-type Manifest = Omit<Rows, "recipes"> & {
+import { empty, type Food } from "../pantry/model";
+import { readPantry } from "../pantry/ledger";
+import { mergeSnapshots } from "./merge";
+export type Manifest = Omit<Rows, "recipes" | "foods"> & {
+  foods: (Omit<Food, "photo"> & { image?: ImageRef })[];
   recipes: (Omit<Recipe, "photo"> & { image?: ImageRef })[];
 };
 type Remote = {
@@ -32,6 +36,7 @@ function report(value: string, message = "") {
 }
 export async function rows(source = db): Promise<Rows> {
   return source.transaction("r", source.tables, async () => ({
+    ...(await readPantry(source)),
     recipes: await source.recipes.toArray(),
     mealPlans: await source.mealPlans.toArray(),
     categories: await source.categories.toArray(),
@@ -46,7 +51,7 @@ async function remote(): Promise<Remote | null> {
     .eq("owner", account!.id)
     .maybeSingle();
   if (error) throw Error("无法读取云端，请检查网络与 Supabase 配置");
-  return data;
+  return data ? { ...data, body: { ...empty(), ...data.body } } : null;
 }
 async function cycle(preferRemote = false) {
   if (!account) return;
@@ -65,87 +70,147 @@ async function cycle(preferRemote = false) {
   const version = server?.revision ?? 0,
     changed = version !== (base?.version ?? 0);
   conflict = !!(queue && changed && queue.token !== server?.operation);
-  if (conflict && !preferRemote)
-    throw Error("另一台设备已提交修改。请先导出本机备份，再从云端恢复。");
-  const ack = async (v: number, when: string, body: Manifest) => {
+  const ack = async (v: number, body: Manifest, when: string) => {
     last = when;
+    const images = [...body.recipes, ...body.foods];
     await db.sync.put({
       id: "base",
       version: v,
+      baseline: body,
       last: when,
-      bytes: body.recipes.reduce((n, r) => n + (r.image?.size ?? 0), 0),
+      bytes: images.reduce((n, r) => n + (r.image?.size ?? 0), 0),
       images: Object.fromEntries(
-        body.recipes.filter((r) => r.image).map((r) => [r.id, r.image!.hash]),
+        [
+          ...body.recipes.map((r) => [r.id, r.image?.hash]),
+          ...body.foods.map((r) => ["foods/" + r.id, r.image?.hash]),
+        ].filter((pair) => pair[1]),
       ),
     });
     await db.sync.delete("pending");
   };
-  if (server && (changed || preferRemote)) {
-    const incoming = server.body;
+  const validateManifest = (m: Manifest) =>
     parseBackup(
       JSON.stringify({
         app: "weekly-menu",
-        databaseVersion: 3,
+        databaseVersion: 4,
+        formatVersion: 2,
         exportedAt: now(),
-        data: incoming,
+        data: m,
       }),
     );
-    const restored: Recipe[] = [];
-    for (const { image, ...r } of incoming.recipes) {
-      const photo = image
-        ? await download(
-            r.id,
-            image,
-            local.recipes.find((v) => v.id === r.id)?.photo,
-          )
-        : undefined;
-      restored.push({ ...r, photo });
+  const hydrate = async (m: Manifest): Promise<Rows> => {
+    validateManifest(m);
+    async function list<T extends { id: string; image?: ImageRef }>(
+      items: T[],
+      cached: { id: string; photo?: Blob }[],
+      prefix: string,
+    ) {
+      const output = [];
+      for (const { image, ...row } of items) {
+        output.push({
+          ...row,
+          photo: image
+            ? await download(
+                prefix + row.id,
+                image,
+                cached.find((x) => x.id === row.id)?.photo,
+              )
+            : undefined,
+        });
+      }
+      return output;
     }
+    return {
+      ...m,
+      recipes: await list(m.recipes, local.recipes, ""),
+      foods: await list(m.foods, local.foods, "foods/"),
+    };
+  };
+  if (
+    server &&
+    (preferRemote || (changed && (!queue || server.operation === queue.token)))
+  ) {
+    const restored = await hydrate(server.body);
     await db.transaction("rw", db.tables, async () => {
       if ((await db.sync.get("pending"))?.token !== queue?.token)
-        throw Error("同步期间有新的本地修改，将重试");
-      await restore({ ...incoming, recipes: restored });
-      await ack(version, server.updated_at, incoming);
+        throw Error("拉取期间发生本机修改，请重试");
+      await restore(restored);
+      await ack(version, server.body, server.updated_at);
     });
     conflict = false;
   } else if (queue || !server) {
-    const outgoing: Manifest = { ...local, recipes: [] };
-    const optimized = new Map<string, Blob>();
-    for (const { photo, ...r } of local.recipes) {
-      const previous = server?.body.recipes.find((v) => v.id === r.id)?.image;
-      if (photo) {
-        const { blob, ref } = await upload(
-          r.id,
-          photo,
-          r.photoQuality ?? "标准",
-          previous,
-        );
-        outgoing.recipes.push({ ...r, image: ref });
-        if (blob !== photo) optimized.set(r.id, blob);
-      } else outgoing.recipes.push(r);
+    if (conflict && !base?.baseline)
+      throw Error("需要先备份本地数据，然后恢复云端版本");
+    async function pack<
+      T extends {
+        id: string;
+        photo?: Blob;
+        photoQuality?: Recipe["photoQuality"];
+      },
+    >(list: T[], previous: { id: string; image?: ImageRef }[], prefix: string) {
+      const output = [];
+      for (const { photo, ...row } of list) {
+        const ref = photo
+          ? (
+              await upload(
+                prefix + row.id,
+                photo,
+                row.photoQuality ?? "标准",
+                previous.find((r) => r.id === row.id)?.image,
+              )
+            ).ref
+          : undefined;
+        output.push({ ...row, image: ref });
+      }
+      return output;
     }
-    const { data: revision, error } = await cloud!.rpc("menu_commit", {
+    let outgoing: Manifest = {
+      ...local,
+      recipes: await pack(local.recipes, server?.body.recipes ?? [], ""),
+      foods: await pack(local.foods, server?.body.foods ?? [], "foods/"),
+    };
+    if (conflict && server && base?.baseline)
+      outgoing = mergeSnapshots(base.baseline, outgoing, server.body);
+    validateManifest(outgoing);
+    const restored = await hydrate(outgoing);
+    if ((await db.sync.get("pending"))?.token !== queue?.token)
+      throw Error("本机有新的修改，将重试同步");
+    const { data: revision, error } = await cloud!.rpc("menu_commit_v12", {
       expected: version,
       request_id: queue?.token ?? uid(),
       snapshot: outgoing,
     });
-    if (error) throw Error("云端提交失败，本地修改仍在队列中。请重试同步。");
+    if (error)
+      throw Error(
+        "云端提交失败。请确认 V1.2 增量 SQL 已执行，然后重试；本机修改仍然保留。",
+      );
     await db.transaction("rw", db.tables, async () => {
-      if ((await db.sync.get("pending"))?.token === queue?.token) {
-        for (const [id, photo] of optimized)
-          await db.recipes.update(id, { photo });
-        await ack(revision, now(), outgoing);
-      } else await db.sync.put({ ...base, id: "base", version: revision });
+      if ((await db.sync.get("pending"))?.token !== queue?.token) {
+        // Keep the old common ancestor. Reconcile concurrent local edits against the accepted version on retry.
+        return;
+      }
+      await restore(restored);
+      await ack(revision, outgoing, now());
     });
-    const referenced = new Set(outgoing.recipes.map((r) => r.image?.path));
-    const removed = (server?.body.recipes ?? []).flatMap((r) =>
-      r.image && !referenced.has(r.image.path) ? [r.image.path] : [],
-    );
-    if (removed.length) {
-      const { error } = await bucket().remove(removed);
-      if (error) throw Error("餐单已同步，旧照片清理待重试，可在设置中清理");
+    conflict = false;
+    const paths = (m: Manifest) =>
+      [...m.recipes, ...m.foods].flatMap((r) =>
+        r.image ? [r.image.path] : [],
+      );
+    const used = new Set(paths(outgoing)),
+      stale = server
+        ? paths(server.body).filter((path) => !used.has(path))
+        : [];
+    if (stale.length) {
+      const { error } = await bucket().remove(stale);
+      if (error) throw Error("数据已同步，旧图片可在设置中重试清理");
     }
-  } else last = base?.last ?? server.updated_at;
+  } else {
+    last = base?.last ?? server.updated_at;
+    // A v1.1 client stored the revision but had no merge baseline.
+    if (base && !base.baseline)
+      await db.sync.update("base", { baseline: server.body });
+  }
   report((await db.sync.get("pending")) ? "存在待同步数据" : "已同步");
 }
 let running: Promise<void> | undefined;
@@ -231,6 +296,7 @@ export async function migrate() {
           exportedAt: now(),
           data: {
             ...merged,
+            foods: merged.foods.map(({ photo, ...f }) => f),
             recipes: merged.recipes.map(({ photo, ...r }) => r),
           },
         }),
@@ -245,7 +311,9 @@ export async function cleanup() {
   await sync();
   const server = await remote();
   if (!server) throw Error("尚未创建云端数据");
-  const used = new Set(server.body.recipes.map((r) => r.image?.path));
+  const used = new Set(
+    [...server.body.recipes, ...server.body.foods].map((r) => r.image?.path),
+  );
   const stale = (await inventory()).filter(
     (r) => !used.has(r.path) && Date.parse(r.created) < Date.now() - 86400000,
   );

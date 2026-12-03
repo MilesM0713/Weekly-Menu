@@ -18,6 +18,7 @@ await writeFile(
 const prefix="weekly-menu-shell:"+scope+":";
 const name=prefix+${JSON.stringify(version)};
 const files=${JSON.stringify(files)}.map(p=>new URL(p,scope).href);
+self.addEventListener("message",e=>{if(e.data==="activate")e.waitUntil(self.skipWaiting())});
 self.addEventListener("install",e=>e.waitUntil(caches.open(name).then(c=>c.addAll(files))));
 self.addEventListener("activate",e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith(prefix)&&k!==name)await caches.delete(k);await self.clients.claim()})()));
 self.addEventListener("fetch",e=>{if(e.request.method!=="GET"||!e.request.url.startsWith(scope))return;
