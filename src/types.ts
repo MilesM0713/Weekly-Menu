@@ -6,6 +6,7 @@ export interface Recipe {
   id: string;
   name: string;
   photo?: Blob;
+  photoQuality?: import("./lib/imageCodec").Quality;
   category: string;
   meals: Meal[];
   ingredients: Ingredient[];
@@ -41,6 +42,7 @@ export interface Category {
   name: string;
 }
 export interface Setting {
+  quality?: import("./lib/imageCodec").Quality;
   id: string;
   value: "浅色" | "深色" | "跟随系统";
 }

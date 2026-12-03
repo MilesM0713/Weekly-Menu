@@ -1,24 +1,25 @@
-export async function compress(file: File): Promise<Blob> {
-  const img = new Image();
-  const url = URL.createObjectURL(file);
+import { processImage, type Quality } from "./imageCodec";
+export async function compress(
+  blob: Blob,
+  quality: Quality = "标准",
+): Promise<Blob> {
+  if (
+    typeof Worker === "undefined" ||
+    typeof OffscreenCanvas === "undefined" ||
+    typeof createImageBitmap === "undefined"
+  )
+    return processImage(blob, quality);
+  const worker = new Worker(new URL("./image.worker.ts", import.meta.url), {
+    type: "module",
+  });
   try {
-    img.src = url;
-    await img.decode();
-    const ratio = Math.min(1, 1200 / Math.max(img.width, img.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(img.width * ratio));
-    canvas.height = Math.max(1, Math.round(img.height * ratio));
-    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(Error("照片压缩失败"))),
-        "image/webp",
-        0.84,
-      ),
-    );
-  } catch {
-    throw Error("无法读取照片，请选择浏览器支持的图片格式");
+    return await new Promise<Blob>((resolve, reject) => {
+      worker.onmessage = (e) =>
+        e.data.error ? reject(Error(e.data.error)) : resolve(e.data.blob);
+      worker.onerror = () => reject(Error("图片处理失败，请更换图片"));
+      worker.postMessage({ blob, quality });
+    });
   } finally {
-    URL.revokeObjectURL(url);
+    worker.terminate();
   }
 }

@@ -11,14 +11,14 @@ import {
   type Setting,
 } from "../types";
 import { day, local } from "./date";
-type Rows = {
+export type Rows = {
   recipes: Recipe[];
   mealPlans: Plan[];
   cookingRecords: Cooking[];
   categories: Category[];
   settings: Setting[];
 };
-const tables = [
+export const tables = [
   "recipes",
   "mealPlans",
   "cookingRecords",
@@ -71,7 +71,7 @@ export function parseBackup(text: string): Rows {
   const root = JSON.parse(text);
   check(
     root?.app === "weekly-menu" &&
-      root.databaseVersion === 2 &&
+      [2, 3].includes(root.databaseVersion) &&
       timestamp(root.exportedAt) &&
       root.data,
   );
@@ -95,6 +95,8 @@ export function parseBackup(text: string): Rows {
     check(
       str(r.name) &&
         r.name.trim() &&
+        (!r.photoQuality ||
+          ["标准", "高清", "节省空间"].includes(r.photoQuality)) &&
         cats.has(r.category) &&
         Array.isArray(r.meals) &&
         r.meals.every((m) => meals.includes(m)) &&
@@ -171,7 +173,10 @@ export function parseBackup(text: string): Rows {
   }
   check(
     rows.settings.every(
-      (x) => x.id === themeId && ["浅色", "深色", "跟随系统"].includes(x.value),
+      (x) =>
+        x.id === themeId &&
+        ["浅色", "深色", "跟随系统"].includes(x.value) &&
+        (!x.quality || ["标准", "节省空间", "高清"].includes(x.quality)),
     ),
   );
   return rows;

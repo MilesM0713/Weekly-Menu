@@ -19,6 +19,7 @@ import {
   type Meal,
 } from "../types";
 import { compress } from "../lib/image";
+import { sizeText } from "../lib/imageCodec";
 import { day } from "../lib/date";
 import { addItem, manual } from "../lib/actions";
 import { Dialog, Photo, type Common } from "../components/ui";
@@ -64,14 +65,32 @@ export function RecipeEditor({
     [food, setFood] = useState(toLines(r.ingredients)),
     [spice, setSpice] = useState(toLines(r.seasonings)),
     [steps, setSteps] = useState(r.steps.join("\n")),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [progress, setProgress] = useState("");
   function field<setCat extends keyof Recipe>(k: setCat, v: Recipe[setCat]) {
     set((prev) => ({ ...prev, [k]: v }));
   }
   async function select(file?: File) {
     if (!file) return;
     setBusy(true);
-    await run(async () => field("photo", await compress(file)), "照片已处理");
+    setProgress("正在读取图片…");
+    const quality = data.settings[0]?.quality ?? "标准";
+    const success = await run(async () => {
+      await file.slice(0, 16).arrayBuffer();
+      setProgress("正在压缩图片…");
+      const photo = await compress(file, quality);
+      set((prev) => ({ ...prev, photo, photoQuality: quality }));
+      setProgress(
+        "压缩完成 · " +
+          sizeText(file.size) +
+          " → " +
+          sizeText(photo.size) +
+          "，节省 " +
+          Math.max(0, Math.round((1 - photo.size / file.size) * 100)) +
+          "%",
+      );
+    }, "照片已处理");
+    if (!success) setProgress("压缩失败，原照片已保留");
     setBusy(false);
   }
   return (
@@ -80,6 +99,14 @@ export function RecipeEditor({
         onSubmit={async (e) => {
           e.preventDefault();
           if (!r.name.trim()) return;
+          if (
+            initial?.photo &&
+            initial.photo !== r.photo &&
+            !confirm(
+              "保存后会替换或移除旧照片。如需保留原照片，请先导出备份。继续保存？",
+            )
+          )
+            return;
           setBusy(true);
           if (
             await run(async () => {
@@ -142,6 +169,7 @@ export function RecipeEditor({
           </div>
         </div>
         <div className="fields">
+          {progress && <p role="status">{progress}</p>}
           <label>
             分类
             <select
@@ -438,11 +466,14 @@ export function Recipes({ data, run }: Common) {
               className="danger"
               onClick={async () => {
                 if (
-                  confirm("删除这道菜谱？历史计划与制作记录将保留。") &&
+                  confirm(
+                    "删除菜谱及封面？请先备份需要保留的照片。历史计划与制作记录会保留。",
+                  ) &&
                   (await run(
                     () =>
                       db.recipes.update(r.id, {
                         deleted: true,
+                        photo: undefined,
                         updated: now(),
                       }),
                     "菜谱已删除",

@@ -18,6 +18,17 @@ export const defaults = [
   "其他",
 ];
 export class MenuDB extends Dexie {
+  sync!: Table<
+    {
+      id: string;
+      token?: string;
+      version?: number;
+      last?: string;
+      bytes?: number;
+      images?: Record<string, string>;
+    },
+    string
+  >;
   recipes!: Table<Recipe, string>;
   mealPlans!: Table<Plan, string>;
   cookingRecords!: Table<Cooking, string>;
@@ -43,11 +54,51 @@ export class MenuDB extends Dexie {
             r.deleted ??= false;
           }),
       );
-    this.on("populate", (tx) =>
-      tx
+    this.version(3).stores({ sync: "id" });
+    if (name.startsWith("weekly-menu-cloud-")) {
+      this.use({
+        stack: "dbcore",
+        name: "include-sync-queue",
+        create: (core) => ({
+          ...core,
+          transaction: (stores, mode, opts) =>
+            core.transaction(
+              mode === "readwrite" ? [...new Set([...stores, "sync"])] : stores,
+              mode,
+              opts,
+            ),
+        }),
+      });
+      for (const table of [
+        this.recipes,
+        this.categories,
+        this.cookingRecords,
+        this.mealPlans,
+        this.settings,
+      ]) {
+        const mark = () => {
+          const tx = Dexie.currentTransaction!;
+          tx.idbtrans!.objectStore("sync").put({ id: "pending", token: uid() });
+          tx.on("complete", () => {
+            if (typeof window !== "undefined")
+              window.dispatchEvent(new Event("menu-write"));
+          });
+        };
+        table.hook("creating", mark);
+        table.hook("updating", mark);
+        table.hook("deleting", mark);
+      }
+    }
+    this.on("populate", async (tx) => {
+      await tx
         .table("categories")
-        .bulkAdd(defaults.map((name) => ({ id: uid(), name }))),
-    );
+        .bulkAdd(defaults.map((name) => ({ id: uid(), name })));
+      await tx.table("sync").delete("pending");
+    });
   }
 }
-export const db = new MenuDB();
+export let db = new MenuDB();
+export function selectAccount(id: string) {
+  db.close();
+  db = new MenuDB("weekly-menu-cloud-" + id);
+}

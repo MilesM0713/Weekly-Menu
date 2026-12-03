@@ -16,6 +16,7 @@ import {
 } from "../lib/backup";
 import { db } from "../db";
 import { day } from "../lib/date";
+import { CloudSettings } from "../components/CloudSettings";
 import type { Setting } from "../types";
 import type { Common } from "../components/ui";
 export function Settings({ data, run }: Common) {
@@ -34,13 +35,14 @@ export function Settings({ data, run }: Common) {
           <p>管理浏览器中的菜谱数据和显示偏好。</p>
         </div>
       </div>
+      <CloudSettings data={data} run={run} />
       <section className="panel settings">
         <h2>
           <HardDrive />
           本地存储
         </h2>
         <p>
-          数据和照片仅保存在当前浏览器。清除网站数据可能导致数据丢失，不同设备不会自动同步。
+          本地模式的数据仅保存在当前浏览器。清除网站数据可能丢失未备份的修改。使用同一账号登录后可同步菜谱和照片。
         </p>
         <div className="list-line">
           <span>当前站点估计占用</span>
@@ -123,6 +125,7 @@ export function Settings({ data, run }: Common) {
               run(
                 () =>
                   db.settings.put({
+                    ...data.settings[0],
                     id: themeId,
                     value: e.target.value as Setting["value"],
                   }),
@@ -154,7 +157,7 @@ export function Settings({ data, run }: Common) {
           清空全部数据
         </button>
       </section>
-      <p className="muted">一周菜谱 · Weekly Menu　版本 1.0.0</p>
+      <p className="muted">一周菜谱 · Weekly Menu　版本 1.1.0</p>
     </>
   );
 }

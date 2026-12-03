@@ -20,6 +20,9 @@ import { Records } from "./pages/Records";
 import { Settings } from "./pages/Settings";
 import type { Run } from "./components/ui";
 import "./styles.css";
+import { initializeAccount, account } from "./cloud/client";
+import { start } from "./cloud/sync";
+import { SyncBadge } from "./components/CloudSettings";
 const nav = [
   { id: "plan", title: "每周计划", icon: CalendarDays, page: Planner },
   { id: "recipes", title: "菜谱库", icon: BookOpen, page: Recipes },
@@ -114,7 +117,7 @@ function App() {
           <HardDrive />
           <div>
             <b>本地存储</b>
-            <small>数据保存在此浏览器</small>
+            <small>{account ? "账号专属空间" : "数据保存在此浏览器"}</small>
           </div>
         </div>
       </aside>
@@ -125,6 +128,7 @@ function App() {
             <span>我的厨房</span>
             <ChevronRight size={13} />
             <b>{current.title}</b>
+            <SyncBadge />
           </div>
           <button className="primary" onClick={() => setEditor(true)}>
             <Plus />
@@ -175,8 +179,20 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
     );
   }
 }
-createRoot(document.getElementById("root")!).render(
-  <Boundary>
-    <App />
-  </Boundary>,
-);
+initializeAccount()
+  .then(() => {
+    start();
+    createRoot(document.getElementById("root")!).render(
+      <Boundary>
+        <App />
+      </Boundary>,
+    );
+  })
+  .catch(() => {
+    document.getElementById("root")!.textContent =
+      "无法打开本地账号空间，请刷新后重试。";
+  });
+if (import.meta.env.PROD && "serviceWorker" in navigator)
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
