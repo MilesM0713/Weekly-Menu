@@ -88,6 +88,11 @@ test("真实项目：电脑、手机双向同步，离线照片、幂等和账�
       )
       .toBeGreaterThan(0);
   }
+  const tablet = await browser.newContext({
+    baseURL,
+    viewport: { width: 820, height: 1180 },
+    hasTouch: true,
+  });
   try {
     const pc = await desktop.newPage(),
       mobile = await phone.newPage();
@@ -129,10 +134,62 @@ test("真实项目：电脑、手机双向同步，离线照片、幂等和账�
     expect(
       (await b.storage.from("menu-photos").download(recipe.image.path)).error,
     ).toBeTruthy();
+    const pad = await tablet.newPage();
+    await login(pad);
+    await view(pad, name + "-手机");
+    await pad
+      .locator(".recipe-open")
+      .filter({ has: pad.getByRole("heading", { name, exact: true }) })
+      .click();
+    await pad.getByRole("button", { name: "编辑菜谱" }).click();
+    const pattern = "**/storage/v1/object/menu-photos/**";
+    await tablet.route(pattern, (route) =>
+      route.request().method() === "POST" ? route.abort() : route.continue(),
+    );
+    await pad.getByLabel("选择照片").setInputFiles("public/icon-192.png");
+    await pad.getByRole("button", { name: "保存菜谱" }).click();
+    await expect(pad.locator(".sync-badge")).toContainText("同步失败", {
+      timeout: 45000,
+    });
+    expect(
+      (await a.storage.from("menu-photos").download(recipe.image.path)).error,
+    ).toBeNull();
+    await tablet.unroute(pattern);
+    await pad.getByRole("button", { name: "关闭", exact: true }).click();
+    await sync(pad);
+    const after = (await remote()).body.recipes.find(
+      (r: { id: string }) => r.id === recipe.id,
+    );
+    expect(after.image.path).not.toBe(recipe.image.path);
+    await expect
+      .poll(async () =>
+        (
+          await a.storage
+            .from("menu-photos")
+            .list(first.owner + "/" + recipe.id)
+        ).data?.map((f) => f.name),
+      )
+      .toEqual([after.image.path.split("/").pop()]);
+    await sync(pc);
+    await pc.getByRole("link", { name: "菜谱库" }).click();
+    await expect
+      .poll(() =>
+        pc
+          .locator(".recipe-open")
+          .filter({ has: pc.getByRole("heading", { name, exact: true }) })
+          .locator("img")
+          .evaluate((img: HTMLImageElement) => img.naturalWidth),
+      )
+      .toBe(192);
+    await pad.getByRole("button", { name: "退出并清理账号缓存" }).click();
+    await expect(pad.getByRole("button", { name: "登录并同步" })).toBeVisible();
+    await pad.getByRole("link", { name: "菜谱库" }).click();
+    await expect(pad.locator(".recipe-open")).toHaveCount(0);
   } finally {
     await Promise.all([
       desktop.close(),
       phone.close(),
+      tablet.close(),
       a.auth.signOut({ scope: "local" }),
       b.auth.signOut({ scope: "local" }),
     ]);
