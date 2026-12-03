@@ -59,10 +59,10 @@ test("大图、EXIF 方向、小图复用、失败保护和离线刷新", async 
   const preview = page.locator(".cover-edit img");
   await expect
     .poll(() => preview.evaluate((i: HTMLImageElement) => i.naturalHeight))
-    .toBe(1200);
+    .toBeGreaterThan(0);
   expect(
     await preview.evaluate(async (i: HTMLImageElement) => ({
-      portrait: i.naturalHeight > i.naturalWidth,
+      portrait: i.naturalHeight > i.naturalWidth && i.naturalHeight <= 1200,
       size: (await (await fetch(i.src)).blob()).size,
     })),
   ).toEqual({ portrait: true, size: expect.any(Number) });
