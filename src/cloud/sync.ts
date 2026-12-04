@@ -69,6 +69,8 @@ async function cycle(preferRemote = false) {
     server = await remote();
   const version = server?.revision ?? 0,
     changed = version !== (base?.version ?? 0);
+  // V1.1 could acknowledge a V1.2 revision without storing its pantry collections.
+  const legacyCache = Boolean(server && base && !base.baseline && !changed);
   conflict = !!(queue && changed && queue.token !== server?.operation);
   const ack = async (v: number, body: Manifest, when: string) => {
     last = when;
@@ -128,7 +130,9 @@ async function cycle(preferRemote = false) {
   };
   if (
     server &&
-    (preferRemote || (changed && (!queue || server.operation === queue.token)))
+    (preferRemote ||
+      (legacyCache && !queue) ||
+      (changed && (!queue || server.operation === queue.token)))
   ) {
     const restored = await hydrate(server.body);
     await db.transaction("rw", db.tables, async () => {
@@ -171,6 +175,12 @@ async function cycle(preferRemote = false) {
     };
     if (conflict && server && base?.baseline)
       outgoing = mergeSnapshots(base.baseline, outgoing, server.body);
+    else if (legacyCache && server)
+      outgoing = mergeSnapshots(
+        { ...server.body, ...empty() },
+        outgoing,
+        server.body,
+      );
     validateManifest(outgoing);
     const restored = await hydrate(outgoing);
     if ((await db.sync.get("pending"))?.token !== queue?.token)
@@ -207,9 +217,6 @@ async function cycle(preferRemote = false) {
     }
   } else {
     last = base?.last ?? server.updated_at;
-    // A v1.1 client stored the revision but had no merge baseline.
-    if (base && !base.baseline)
-      await db.sync.update("base", { baseline: server.body });
   }
   report((await db.sync.get("pending")) ? "存在待同步数据" : "已同步");
 }

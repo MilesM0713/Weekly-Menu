@@ -156,6 +156,41 @@ test("隔离服务：两台设备的图片、离线出库和并发库存", async
     expect(row.body.moves.length).toBe(3);
     await sync(pc);
     expect(blobs.size).toBe(1);
+    // A V1.1 cache acknowledged the revision but only retained its five collections.
+    for (const pending of [false, true]) {
+      await pc.evaluate(async (pending) => {
+        const { db } = await import("/src/db/index.ts");
+        await db.transaction("rw", db.tables, async () => {
+          for (const t of [
+            "foods",
+            "batches",
+            "moves",
+            "labels",
+            "links",
+            "shopping",
+          ])
+            await db.table(t).clear();
+          const base = await db.sync.get("base");
+          delete base.baseline;
+          await db.sync.put(base);
+          await db.sync.delete("pending");
+          if (pending)
+            await db.categories.add({
+              id: crypto.randomUUID(),
+              name: "旧窗口新增分类",
+            });
+        });
+      }, pending);
+      const previous = row.revision;
+      await sync(pc);
+      await expect(pc.locator(".recipe-open")).toContainText("3 个");
+      expect(row.body.moves).toHaveLength(3);
+      expect(row.revision).toBe(previous + Number(pending));
+      if (pending)
+        expect(
+          row.body.categories.some((c) => c.name === "旧窗口新增分类"),
+        ).toBe(true);
+    }
   } finally {
     await mobile.close();
     await desktop.close();
